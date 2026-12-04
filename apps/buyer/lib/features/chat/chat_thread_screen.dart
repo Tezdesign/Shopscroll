@@ -9,6 +9,7 @@ import '../../core/area/app_area.dart';
 import '../../data/providers/chat_providers.dart';
 import '../../data/repositories/chat_repository.dart';
 import '../activity/list_states.dart';
+import '../seller_products/photo_picker.dart';
 import '../store/store_page_screen.dart' show abbreviatedFollowerCount;
 import 'chat_bubble.dart';
 import 'chat_composer.dart';
@@ -32,6 +33,7 @@ class ChatThreadScreen extends ConsumerStatefulWidget {
     this.conversationId,
     this.storeId,
     this.orderId,
+    this.productId,
     this.role = ChatRole.buyer,
   }) : assert(
          (conversationId != null ? 1 : 0) +
@@ -44,6 +46,10 @@ class ChatThreadScreen extends ConsumerStatefulWidget {
   final String? conversationId;
   final String? storeId;
   final String? orderId;
+
+  /// The product the person is asking about (spec 0011, AC-10): a card in the
+  /// composer that goes out with their first message.
+  final String? productId;
   final ChatRole role;
 
   @override
@@ -57,6 +63,7 @@ class _ChatThreadScreenState extends ConsumerState<ChatThreadScreen> {
     conversationId: widget.conversationId,
     storeId: widget.storeId,
     orderId: widget.orderId,
+    productId: widget.productId,
     role: widget.role,
   );
 
@@ -96,6 +103,11 @@ class _ChatThreadScreenState extends ConsumerState<ChatThreadScreen> {
     final visitor = ref.watch(chatVisitorProvider);
     final thread = visitor ? null : ref.watch(chatThreadProvider(_target));
     final data = thread?.value;
+    // A visitor never starts a thread, so the notifier is not even created.
+    final notifier = visitor
+        ? null
+        : ref.read(chatThreadProvider(_target).notifier);
+    final block = data == null ? null : blockState(data.info, widget.role);
 
     return Scaffold(
       backgroundColor: AppColors.white100,
@@ -110,6 +122,11 @@ class _ChatThreadScreenState extends ConsumerState<ChatThreadScreen> {
               backTo: widget.role == ChatRole.store
                   ? '/store/messages'
                   : '/activity',
+              // Block needs a thread to put the flag on (spec 0011, AC-12).
+              blocked: block?.byMe ?? false,
+              onToggleBlock: data?.info.conversationId == null
+                  ? null
+                  : () => _report(notifier!.setBlocked(!block!.byMe)),
             ),
             Expanded(
               child: visitor
@@ -120,11 +137,21 @@ class _ChatThreadScreenState extends ConsumerState<ChatThreadScreen> {
                       data: (state) => _messages(state),
                     ),
             ),
-            if (data != null)
+            if (data != null && block!.byMe)
+              _BlockedBar(
+                text: 'You blocked this person',
+                action: 'Unblock',
+                onAction: () => _report(notifier!.setBlocked(false)),
+              )
+            else if (data != null && block!.byOther)
+              const _BlockedBar(text: "You can't reply to this conversation")
+            else if (data != null)
               ChatComposer(
-                onSend: (text) => _report(
-                  ref.read(chatThreadProvider(_target).notifier).send(text),
-                ),
+                onSend: (text) => _report(notifier.send(text)),
+                onPhoto: _pickPhoto,
+                onTyping: notifier!.onTyping,
+                askingAbout: data.askingAbout,
+                onDropAskingAbout: notifier.dropAskingAbout,
               ),
           ],
         ),
@@ -150,12 +177,16 @@ class _ChatThreadScreenState extends ConsumerState<ChatThreadScreen> {
     final info = state.info;
     final notifier = ref.read(chatThreadProvider(_target).notifier);
     final newestFirst = all.reversed.toList();
+    // "Typing..." is the newest row, so it sits at index 0 of the reversed list.
+    final typing = state.typing ? 1 : 0;
     return ListView.builder(
       controller: _scroll,
       reverse: true,
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
-      itemCount: newestFirst.length + (state.loadingMore ? 1 : 0),
-      itemBuilder: (context, index) {
+      itemCount: typing + newestFirst.length + (state.loadingMore ? 1 : 0),
+      itemBuilder: (context, row) {
+        if (typing == 1 && row == 0) return _TypingRow(name: info.otherName);
+        final index = row - typing;
         if (index == newestFirst.length) return const ListLoading();
         final message = newestFirst[index];
         final mine = notifier.isMine(message);
@@ -172,6 +203,12 @@ class _ChatThreadScreenState extends ConsumerState<ChatThreadScreen> {
           otherName: info.otherName,
           otherAvatarUrl: info.otherAvatarUrl,
           showAvatar: startsRun,
+          localPhoto: message.imagePath == pendingPhotoPath
+              ? notifier.photoOf(message.id)
+              : null,
+          onDelete: canDeleteMessage(message, mine: mine)
+              ? () => _confirmDelete(notifier, message.id)
+              : null,
           onRetry: message.status == ChatMessageStatus.failed
               ? () => _report(notifier.retry(message.id))
               : null,
@@ -181,6 +218,59 @@ class _ChatThreadScreenState extends ConsumerState<ChatThreadScreen> {
         );
       },
     );
+  }
+
+  /// Opens the camera or the library, then sends the photo (AC-9). A file that
+  /// cannot be read says so and sends nothing.
+  Future<void> _pickPhoto() async {
+    final source = await showModalBottomSheet<PhotoSourceChoice>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('Take a photo'),
+              onTap: () => Navigator.of(context).pop(PhotoSourceChoice.camera),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Choose from library'),
+              onTap: () => Navigator.of(context).pop(PhotoSourceChoice.gallery),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (source == null || !mounted) return;
+    final notifier = ref.read(chatThreadProvider(_target).notifier);
+    try {
+      final photos = await ref.read(photoPickerProvider)(source, max: 1);
+      if (photos.isEmpty || !mounted) return;
+      await _report(notifier.sendPhoto(photos.first));
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(chatFailureText(ChatFailure.badImage))),
+        );
+    }
+  }
+
+  Future<void> _confirmDelete(ChatThreadNotifier notifier, String id) async {
+    final delete = await showModalBottomSheet<bool>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: ListTile(
+          leading: const Icon(Icons.delete_outline),
+          title: const Text('Delete'),
+          onTap: () => Navigator.of(context).pop(true),
+        ),
+      ),
+    );
+    if (delete == true) await _report(notifier.deleteMessage(id));
   }
 
   Future<void> _confirmRemove(ChatThreadNotifier notifier, String id) async {
@@ -206,20 +296,25 @@ class _Header extends StatelessWidget {
     this.avatarUrl,
     this.storeId,
     required this.backTo,
+    this.blocked = false,
+    this.onToggleBlock,
   });
 
   final String name;
   final String? avatarUrl;
   final String? storeId;
 
+  /// Whether the caller has blocked the other person, and the menu action that
+  /// flips it. Null hides the menu (no thread yet).
+  final bool blocked;
+  final VoidCallback? onToggleBlock;
+
   /// Where Back goes when there is nothing to pop.
   final String backTo;
 
   @override
   Widget build(BuildContext context) {
-    final open = storeId == null
-        ? null
-        : () => context.push('/store/$storeId');
+    final open = storeId == null ? null : () => context.push('/store/$storeId');
     return SizedBox(
       height: 56,
       child: Row(
@@ -270,7 +365,113 @@ class _Header extends StatelessWidget {
               ),
             ),
           ),
+          if (onToggleBlock != null)
+            Semantics(
+              button: true,
+              label: 'More options',
+              excludeSemantics: true,
+              child: PopupMenuButton<void>(
+                icon: const Icon(Icons.more_vert),
+                constraints: const BoxConstraints(minWidth: 44),
+                itemBuilder: (context) => [
+                  PopupMenuItem<void>(
+                    onTap: onToggleBlock,
+                    child: Text(blocked ? 'Unblock' : 'Block'),
+                  ),
+                ],
+              ),
+            ),
         ],
+      ),
+    );
+  }
+}
+
+/// What replaces the composer while the thread is blocked (spec 0011, AC-12):
+/// "You blocked this person" with Unblock for the one who blocked, and "You
+/// can't reply to this conversation" for the other. Old messages stay above it.
+class _BlockedBar extends StatelessWidget {
+  const _BlockedBar({required this.text, this.action, this.onAction});
+
+  final String text;
+  final String? action;
+  final VoidCallback? onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    return ColoredBox(
+      color: AppColors.neutral100,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.base,
+            vertical: AppSpacing.sm,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  text,
+                  style: const TextStyle(
+                    fontFamily: AppTypography.fontFamilyBody,
+                    fontSize: AppTypography.sizeSm,
+                    height: AppTypography.lineHeightSm,
+                    color: AppColors.neutral700,
+                  ),
+                ),
+              ),
+              if (action != null)
+                Semantics(
+                  button: true,
+                  label: action,
+                  excludeSemantics: true,
+                  child: TextButton(
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(44, 44),
+                    ),
+                    onPressed: onAction,
+                    child: Text(action!),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "Typing..." under the last message while the other person types (spec 0011,
+/// AC-7), in the left bubble style of Figma node 874:5978.
+class _TypingRow extends StatelessWidget {
+  const _TypingRow({required this.name});
+
+  final String name;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      liveRegion: true,
+      label: '$name is typing',
+      excludeSemantics: true,
+      child: const Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: AppSpacing.base,
+          vertical: AppSpacing.xs,
+        ),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            'Typing...',
+            style: TextStyle(
+              fontFamily: AppTypography.fontFamilyBody,
+              fontSize: AppTypography.sizeSm,
+              height: AppTypography.lineHeightSm,
+              color: AppColors.neutral600,
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -364,10 +565,8 @@ class _LogInPrompt extends ConsumerWidget {
             AppButton(
               label: 'Log in',
               onPressed: () {
-                ref.read(loginReturnPathProvider.notifier).state = GoRouterState
-                    .of(context)
-                    .uri
-                    .toString();
+                ref.read(loginReturnPathProvider.notifier).state =
+                    GoRouterState.of(context).uri.toString();
                 context.push('/welcome');
               },
             ),

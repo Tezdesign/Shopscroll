@@ -140,8 +140,9 @@ begin
   if exists (select 1 from public.chat_conversations_list('store') where other_id is not null) then
     raise exception 'FAIL AC-15: a store must never receive a buyer''s account id';
   end if;
-  if public.chat_unread_count('store') <> 2 then
-    raise exception 'FAIL AC-8: both s1 threads were last written by a buyer';
+  -- e1 was last written by s1 itself, so only e3 (written by b2) is unread.
+  if public.chat_unread_count('store') <> 1 then
+    raise exception 'FAIL AC-8: only the thread a buyer wrote last is unread for s1';
   end if;
   raise notice 'ok   AC-15 a store sees its threads, no buyer id, unread counted';
   reset role;

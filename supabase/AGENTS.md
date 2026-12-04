@@ -47,13 +47,20 @@ The real backend (managed Postgres + Auth via Supabase), replacing the mock data
   closed to every client write and readable only by the two people in the thread, both in the `supabase_realtime`
   publication, plus `send_message`, `mark_conversation_read` and `chat_thread_info`. The functions raise their reason as the
   whole error message (`no_session`, `not_allowed`, `blocked`, `rate_limited`, and so on). The inbox list (`0019`), photo
-  bucket (`0020`) and delete and block (`0021`) come later. Applied on a test project only, not yet on the real project.
+  bucket (`0020`) and delete and block (`0021`) come later. Applied on the real project (`shopscroll`).
   `0019_chat_inbox.sql` (spec 0011, task 3): `chat_conversations_list` (the caller's threads in one role, newest first, in
   pages by `(last_message_at, id)`, with the other side's name and avatar and an unread flag, never a buyer's account id
-  to a store) and `chat_unread_count`. Written and not yet run: `checks/chat_inbox.sql` has not been executed, and the
-  migration is not applied anywhere.
+  to a store) and `chat_unread_count`. Applied on the real project, and `checks/chat_inbox.sql` and `checks/chat.sql` pass there.
+  `0020_chat_images.sql` (spec 0011, task 6): the private `chat-images` bucket (5 MB, JPEG PNG WebP) with storage policies
+  (write and delete only in one's own folder, never anonymous, no overwrite; read one's own folder or a photo that a message of
+  one's own thread points to), and a `send_message` that accepts `p_image_path` (exactly `<sender id>/<file>`, no `..`, an
+  uploaded file, else `bad_image`). `0021_chat_delete_block.sql` (task 7): `delete_message` (the sender, within 15 minutes,
+  returns the cleared photo path, `too_late` after, preview becomes `Message deleted` only for the newest message, never moves
+  `last_message_at`) and `set_conversation_block` (each person owns one flag). `0022_chat_typing.sql` (task 4): two policies on
+  `realtime.messages` so only the two people of a thread join `chat:<id>` and send `typing` on it. Applied on the real project
+  (`shopscroll`), and `checks/chat_images.sql` and `checks/chat_delete_block.sql` pass there with the older chat checks.
 - `checks/` — SQL you run by hand on a test or branch database: `store_activity.sql` (spec 0018, migrations 0014 to 0017, one
-  NOTICE per check, ends with rollback), `chat.sql` (spec 0011, migration 0018), `chat_inbox.sql` (migration 0019), `seller_access.sql`,
+  NOTICE per check, ends with rollback), `chat.sql` (spec 0011, migration 0018), `chat_inbox.sql` (migration 0019), `chat_images.sql` (0020), `chat_delete_block.sql` (0021), `seller_access.sql`,
   `seller_applications.sql`, `visitor_applications.sql` and `applicant_notification.sql` (each rolls back, one NOTICE per
   check), `detach_unclaimed_attached.sql` (applies `0013` itself inside a transaction, run it with psql from the repo root
   before `0013` is applied) and `audit_seller_rows.sql` (read only, run before `0004`).

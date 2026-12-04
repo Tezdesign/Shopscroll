@@ -1,8 +1,9 @@
 # lib/features/chat
 
 The buyer's chat with a store (spec 0011): one thread per buyer and store pair, opened from the Messages tab, "Chat now"
-on product detail, and "Message" on the Store Page. Text only so far; the spec's later slices (live inbox, seen and
-typing, photos and product cards, delete and block) are tracked in `docs/scope/buyer/scope.md`, feature 12.
+on product detail, and "Message" on the Store Page. Text, one photo per message, a product card, delete, block and a
+typing hint are built; "Seen", reconnect refetch and the account deletion cleanup of photos are still open (see
+`docs/scope/buyer/scope.md`, feature 12).
 
 ## Files
 
@@ -54,5 +55,21 @@ the route holds the order id, never a customer id. A store never receives the cu
 `ChatThreadNotifier.isMine` tells its own messages by `ChatThreadInfo.selfId` (the mock sets it) or the signed in id. The
 seller inbox is `features/seller_chat/seller_inbox_screen.dart`, which is the buyer's `MessagesTab` with `role: store`
 (`storeInboxProvider`, `storeUnreadCountProvider`). The Messages tab, and the chat icons in the Home and Activity headers,
-show a dot while a customer thread is unread. "Message customer" is on the seller's order detail. Block is not built yet.
+show a dot while a customer thread is unread. "Message customer" is on the seller's order detail. Block, delete, photos and typing work the same for the seller (see below).
+
+## Photos, product cards, delete, block, typing (spec 0011, tasks 4, 6, 7)
+
+- `chat_attachments.dart`: `ChatPhoto` (the file from the phone while it sends, then a one hour signed link from
+  `chatImageUrlProvider`, tap for full size), `ChatProductCard` (reads `productByIdProvider`, null shows "Product
+  unavailable") and `AskingAboutCard` (above the composer).
+- The notifier sends in order: upload the photo once (`_uploaded` remembers the path so a retry never uploads twice, `_photos`
+  keeps the bytes of a failed send), then `send_message` with `imagePath` and `productId`. The "Asking about" product
+  (`ChatTarget.productId`, from `/chat/store/:id?product=`) goes with the first message and stays on a failed one.
+- Delete is optimistic and comes back if the server refuses (`too_late` is a normal answer). The photo file is removed after
+  a successful delete, best effort. Only one's own stored message younger than 15 minutes offers Delete (`canDeleteMessage`).
+- Block: the header menu sets the caller's own flag (`blockState` tells `byMe` from `byOther`). `byMe` shows "You blocked this
+  person" with Unblock, `byOther` shows "You can't reply to this conversation". Flags are read again on an inbox event.
+- Typing goes over a private Realtime channel `chat:<id>` (`watchTyping` and `sendTyping`), at most once every 2 seconds, and
+  "Typing..." clears after 4 seconds or when a message from the other side arrives.
+- The photo picker is the one from `features/seller_products/photo_picker.dart` (`photoPickerProvider`).
 

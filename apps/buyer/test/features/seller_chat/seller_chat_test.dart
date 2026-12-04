@@ -39,7 +39,9 @@ class _Refuses extends MockChatRepository {
     String? storeId,
     String? orderId,
     ChatRole role = ChatRole.buyer,
-    required String body,
+    String? body,
+    String? imagePath,
+    String? productId,
   }) async => throw const ChatException(ChatFailure.notAllowed);
 }
 

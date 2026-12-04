@@ -364,8 +364,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       // pushed from product detail and the Store Page, like `/product/:id`.
       GoRoute(
         path: '/chat/store/:storeId',
-        builder: (context, state) =>
-            ChatThreadScreen(storeId: state.pathParameters['storeId']!),
+        // `?product=<id>` is the product the person asks about (AC-10).
+        builder: (context, state) => ChatThreadScreen(
+          storeId: state.pathParameters['storeId']!,
+          productId: state.uri.queryParameters['product'],
+        ),
       ),
       GoRoute(
         path: '/product/:id',
@@ -455,10 +458,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       // The store area no longer has Discover or Reels tabs (spec 0019,
       // AC-2). Old links land on the dashboard instead of `/store/:id`.
-      GoRoute(
-        path: '/store/discover',
-        redirect: (context, state) => '/store',
-      ),
+      GoRoute(path: '/store/discover', redirect: (context, state) => '/store'),
       GoRoute(path: '/store/reels', redirect: (context, state) => '/store'),
       // "Apply now" for a person with no account (spec 0014, AC-7). Someone
       // already signed in applies from Settings, Seller application instead.

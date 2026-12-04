@@ -319,9 +319,9 @@ acceptance criteria).
 - [ ] Build it: `/develop chat`
    - [ ] Server and thread slice: migration `0018`, send and read text end to end, the thread screen, the entry buttons (AC-1, AC-3, AC-4, AC-5, AC-6, AC-13, AC-14, AC-15, AC-19, AC-20, AC-21). Partly built: the thread screen, entry buttons and mock backend work and are tested; `0018_chat.sql` is applied on a test project and `supabase/checks/chat.sql` ran with no FAIL (reported by the engineer, the SQL editor shows no NOTICE lines), not yet applied to the live project, and the Realtime spike is not done
    - [x] Inbox and unread (built, SQL checks not run yet, `0019` not applied anywhere): migration `0019`, the live paged Messages tab, unread count and dot (AC-2, AC-8, AC-16)
-   - [ ] Live details: seen mark, typing, reconnect and resume (AC-7, AC-8, AC-18)
-   - [ ] Product card and photos: the Asking about chip, the card, the private photo bucket (AC-9, AC-10)
-   - [ ] Delete, block, account deletion and finish: migration `0021`, states, accessibility, tests (AC-11, AC-12, AC-17, AC-20, AC-22, AC-23)
+   - [ ] Live details: seen mark, typing, reconnect and resume (AC-7, AC-8, AC-18). Typing is built (app and `0022`, applied on the real project); the Seen mark and reconnect refetch are not
+   - [x] Product card and photos (built, `0020` applied on the real project): the Asking about chip, the card, the private photo bucket (AC-9, AC-10)
+   - [ ] Delete, block, account deletion and finish: migration `0021`, states, accessibility, tests (AC-11, AC-12, AC-17, AC-20, AC-22, AC-23). Delete and block are built (`0021` applied on the real project); account deletion cleanup of chat photos is not
 - [ ] Verify it: `/check verify chat`
 - [ ] Test it: `/test chat`
 

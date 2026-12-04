@@ -28,7 +28,9 @@ class _Flaky extends MockChatRepository {
     String? storeId,
     String? orderId,
     ChatRole role = ChatRole.buyer,
-    required String body,
+    String? body,
+    String? imagePath,
+    String? productId,
   }) async {
     sentIds.add(messageId);
     final reason = failure;
@@ -40,6 +42,8 @@ class _Flaky extends MockChatRepository {
       orderId: orderId,
       role: role,
       body: body,
+      imagePath: imagePath,
+      productId: productId,
     );
   }
 }
@@ -218,6 +222,8 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('ok great'), findsOneWidget);
+    // The thread reads its block flags again after the reply.
+    await tester.pump(mockNetworkDelay);
   });
 
   testWidgets('AC-1 a visitor sees a Log in prompt', (tester) async {

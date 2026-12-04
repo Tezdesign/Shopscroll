@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:shopscroll_shared/models/chat_message.dart';
 import 'package:shopscroll_shared/models/chat_thread_info.dart';
 import 'package:shopscroll_shared/models/conversation.dart';
+import 'package:shopscroll_shared/models/ids.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../chat_repository.dart';
@@ -109,7 +111,9 @@ class SupabaseChatRepository implements ChatRepository {
     String? storeId,
     String? orderId,
     ChatRole role = ChatRole.buyer,
-    required String body,
+    String? body,
+    String? imagePath,
+    String? productId,
   }) async {
     try {
       final row = await _client.rpc(
@@ -121,6 +125,8 @@ class SupabaseChatRepository implements ChatRepository {
           'p_peer_id': ?storeId,
           'p_order_id': ?orderId,
           'p_body': body,
+          'p_image_path': ?imagePath,
+          'p_product_id': ?productId,
         },
       );
       return ChatMessage.fromJson(row as Map<String, dynamic>);
@@ -221,5 +227,124 @@ class SupabaseChatRepository implements ChatRepository {
       },
     );
     return controller.stream;
+  }
+
+  @override
+  Future<String?> deleteMessage(String messageId) async {
+    try {
+      final path = await _client.rpc(
+        'delete_message',
+        params: {'p_message_id': messageId},
+      );
+      return path as String?;
+    } on PostgrestException catch (error) {
+      throw ChatException(chatFailureFor(error.message));
+    } catch (_) {
+      throw const ChatException(ChatFailure.failed);
+    }
+  }
+
+  @override
+  Future<void> setBlocked(
+    String conversationId, {
+    required bool blocked,
+  }) async {
+    try {
+      await _client.rpc(
+        'set_conversation_block',
+        params: {'p_conversation_id': conversationId, 'p_blocked': blocked},
+      );
+    } on PostgrestException catch (error) {
+      throw ChatException(chatFailureFor(error.message));
+    } catch (_) {
+      throw const ChatException(ChatFailure.failed);
+    }
+  }
+
+  static const _bucket = 'chat-images';
+
+  @override
+  Future<String> uploadImage({
+    required String senderId,
+    required Uint8List bytes,
+  }) async {
+    // A new random name every time: nobody can overwrite or delete a file
+    // they did not just create (no update policy on the bucket).
+    final path = '$senderId/${newUuid()}.jpg';
+    try {
+      await _client.storage
+          .from(_bucket)
+          .uploadBinary(
+            path,
+            bytes,
+            fileOptions: const FileOptions(
+              contentType: 'image/jpeg',
+              upsert: false,
+            ),
+          );
+      return path;
+    } catch (_) {
+      throw const ChatException(ChatFailure.badImage);
+    }
+  }
+
+  @override
+  Future<String?> signedImageUrl(String path) async {
+    try {
+      return await _client.storage.from(_bucket).createSignedUrl(path, 3600);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> removeImage(String path) async {
+    try {
+      await _client.storage.from(_bucket).remove([path]);
+    } catch (_) {
+      // Best effort: the message is already cleared on the server.
+    }
+  }
+
+  // One private channel per thread, shared by listening and sending, because
+  // a channel can send only after it has joined (spec 0011, AC-7).
+  final Map<String, RealtimeChannel> _typingChannels = {};
+
+  RealtimeChannel _typingChannel(String conversationId) {
+    return _typingChannels.putIfAbsent(
+      conversationId,
+      () => _client.channel(
+        'chat:$conversationId',
+        opts: const RealtimeChannelConfig(private: true),
+      ),
+    );
+  }
+
+  @override
+  Stream<void> watchTyping(String conversationId) {
+    late final StreamController<void> controller;
+    controller = StreamController<void>(
+      onListen: () {
+        _typingChannel(conversationId)
+            .onBroadcast(event: 'typing', callback: (_) => controller.add(null))
+            .subscribe();
+      },
+      onCancel: () async {
+        final open = _typingChannels.remove(conversationId);
+        if (open != null) await _client.removeChannel(open);
+      },
+    );
+    return controller.stream;
+  }
+
+  @override
+  Future<void> sendTyping(String conversationId) async {
+    final channel = _typingChannels[conversationId];
+    if (channel == null) return;
+    try {
+      await channel.sendBroadcastMessage(event: 'typing', payload: const {});
+    } catch (_) {
+      // A typing hint that does not arrive is not worth an error.
+    }
   }
 }

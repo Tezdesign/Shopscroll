@@ -185,6 +185,7 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
               findLine(cartLines, product.id, _selectedSize, color) != null;
           return _BottomActionBar(
             storeId: product.storeId,
+            productId: product.id,
             quantity: _quantity,
             onDecrement: _quantity > 1
                 ? () => setState(() => _quantity--)
@@ -386,9 +387,7 @@ class _PriceAndStockRow extends StatelessWidget {
                 height: AppTypography.lineHeightBase,
                 fontWeight: FontWeight.w600,
                 letterSpacing: -0.43,
-                color: available
-                    ? AppColors.success400
-                    : AppColors.error400,
+                color: available ? AppColors.success400 : AppColors.error400,
               ),
             ),
           ],
@@ -956,9 +955,11 @@ class _BottomActionBar extends StatelessWidget {
     required this.addedToCart,
     required this.onAddToCart,
     required this.storeId,
+    required this.productId,
   });
 
   final String storeId;
+  final String productId;
   final int quantity;
   final VoidCallback? onDecrement;
   final VoidCallback onIncrement;
@@ -1026,7 +1027,9 @@ class _BottomActionBar extends StatelessWidget {
                         label: 'Chat now',
                         variant: AppButtonVariant.secondary,
                         size: AppButtonSize.small,
-                        onPressed: () => context.push('/chat/store/$storeId'),
+                        onPressed: () => context.push(
+                          '/chat/store/$storeId?product=$productId',
+                        ),
                       ),
                       const SizedBox(width: AppSpacing.sm),
                       AppButton(

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:shopscroll_shared/models/chat_message.dart';
 import 'package:shopscroll_shared/models/chat_thread_info.dart';
@@ -153,6 +154,8 @@ class MockChatRepository implements ChatRepository {
         conversationId: thread?.id,
         otherName: name,
         otherAvatarUrl: thread?.otherAvatarUrl,
+        buyerBlocked: thread?.buyerBlocked ?? false,
+        storeBlocked: thread?.storeBlocked ?? false,
         selfId: _meStore,
       );
     }
@@ -173,6 +176,8 @@ class MockChatRepository implements ChatRepository {
       otherName: store?.name ?? conversation?.storeName ?? 'Store',
       otherAvatarUrl: store?.avatarUrl ?? conversation?.storeAvatarUrl,
       otherFollowerCount: store?.followerCount ?? 0,
+      buyerBlocked: thread?.buyerBlocked ?? false,
+      storeBlocked: thread?.storeBlocked ?? false,
       selfId: _me,
     );
   }
@@ -214,16 +219,25 @@ class MockChatRepository implements ChatRepository {
     String? storeId,
     String? orderId,
     ChatRole role = ChatRole.buyer,
-    required String body,
+    String? body,
+    String? imagePath,
+    String? productId,
   }) async {
     await Future<void>.delayed(mockNetworkDelay);
     for (final t in _threads) {
       final stored = t.messages.where((m) => m.id == messageId).firstOrNull;
       if (stored != null) return stored;
     }
-    final text = body.trim();
-    if (text.isEmpty) throw const ChatException(ChatFailure.empty);
+    final text = (body ?? '').trim();
     if (text.length > 2000) throw const ChatException(ChatFailure.tooLong);
+    if (imagePath != null &&
+        !(_images.containsKey(imagePath) &&
+            imagePath.startsWith('${_self(role)}/'))) {
+      throw const ChatException(ChatFailure.badImage);
+    }
+    if (text.isEmpty && imagePath == null && productId == null) {
+      throw const ChatException(ChatFailure.empty);
+    }
 
     var thread = conversationId != null
         ? _byId(conversationId, role)
@@ -258,11 +272,16 @@ class MockChatRepository implements ChatRepository {
       }
       _threads.add(thread);
     }
+    if (thread.buyerBlocked || thread.storeBlocked) {
+      throw const ChatException(ChatFailure.blocked);
+    }
     final message = ChatMessage(
       id: messageId,
       conversationId: thread.id,
       senderId: _self(role),
-      body: text,
+      body: text.isEmpty ? null : text,
+      imagePath: imagePath,
+      productId: productId,
       createdAt: DateTime.now(),
     );
     thread.unread = false;
@@ -273,6 +292,8 @@ class MockChatRepository implements ChatRepository {
     if (delay != null && !thread.replied) {
       thread.replied = true;
       final target = thread;
+      // The other side "types" for a moment, then answers.
+      target.typing.add(null);
       Timer(delay, () {
         target.unread = true;
         target.add(
@@ -307,7 +328,7 @@ class MockChatRepository implements ChatRepository {
             storeId: role == ChatRole.buyer ? t.otherId : '',
             storeName: t.otherName,
             storeAvatarUrl: t.otherAvatarUrl,
-            lastMessage: t.messages.last.body ?? '',
+            lastMessage: _preview(t.messages.last),
             sentAt: t.messages.last.createdAt,
             isUnread: t.unread,
           ),
@@ -339,6 +360,91 @@ class MockChatRepository implements ChatRepository {
     _inbox.add(null);
   }
 
+  /// What the inbox row shows for the newest message (spec 0011, AC-11).
+  static String _preview(ChatMessage m) {
+    if (m.isDeleted) return 'Message deleted';
+    final text = m.body;
+    if (text != null && text.isNotEmpty) return text;
+    return m.imagePath != null ? 'Photo' : 'Product';
+  }
+
+  @override
+  Future<String?> deleteMessage(String messageId) async {
+    await Future<void>.delayed(mockNetworkDelay);
+    for (final t in _threads) {
+      final at = t.messages.indexWhere((m) => m.id == messageId);
+      if (at < 0) continue;
+      final m = t.messages[at];
+      if (m.senderId != _self(t.role)) {
+        throw const ChatException(ChatFailure.notFound);
+      }
+      if (m.isDeleted) return null;
+      if (DateTime.now().difference(m.createdAt) > const Duration(minutes: 15)) {
+        throw const ChatException(ChatFailure.tooLate);
+      }
+      final cleared = ChatMessage(
+        id: m.id,
+        conversationId: m.conversationId,
+        senderId: m.senderId,
+        createdAt: m.createdAt,
+        deletedAt: DateTime.now(),
+      );
+      t.messages[at] = cleared;
+      t.live.add(cleared);
+      _inbox.add(null);
+      return m.imagePath;
+    }
+    throw const ChatException(ChatFailure.notFound);
+  }
+
+  @override
+  Future<void> setBlocked(String conversationId, {required bool blocked}) async {
+    await Future<void>.delayed(mockNetworkDelay);
+    final thread = _threads.where((t) => t.id == conversationId).firstOrNull;
+    if (thread == null) throw const ChatException(ChatFailure.notFound);
+    if (thread.role == ChatRole.buyer) {
+      thread.buyerBlocked = blocked;
+    } else {
+      thread.storeBlocked = blocked;
+    }
+    _inbox.add(null);
+  }
+
+  /// The photos uploaded in this run, by storage path.
+  final Map<String, Uint8List> _images = {};
+
+  @override
+  Future<String> uploadImage({
+    required String senderId,
+    required Uint8List bytes,
+  }) async {
+    await Future<void>.delayed(mockNetworkDelay);
+    final path = '$senderId/${newUuid()}.jpg';
+    _images[path] = bytes;
+    return path;
+  }
+
+  @override
+  Future<String?> signedImageUrl(String path) async =>
+      'https://picsum.photos/seed/${path.hashCode.abs()}/600/400';
+
+  @override
+  Future<void> removeImage(String path) async {
+    _images.remove(path);
+  }
+
+  /// The photo paths still stored, for tests.
+  Iterable<String> get storedImagePaths => _images.keys;
+
+  @override
+  Stream<void> watchTyping(String conversationId) {
+    final thread = _threads.where((t) => t.id == conversationId).firstOrNull;
+    return thread == null ? const Stream.empty() : thread.typing.stream;
+  }
+
+  @override
+  Future<void> sendTyping(String conversationId) async {}
+
   @override
   Stream<void> watchInbox() => _inbox.stream;
 }
@@ -362,6 +468,9 @@ class _Thread {
 
   /// Unread for the person who owns the thread (the buyer, or the store).
   bool unread = false;
+  bool buyerBlocked = false;
+  bool storeBlocked = false;
+  final StreamController<void> typing = StreamController.broadcast();
   final List<ChatMessage> messages = [];
   final StreamController<ChatMessage> live = StreamController.broadcast();
   bool replied = false;

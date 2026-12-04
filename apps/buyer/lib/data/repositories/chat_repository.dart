@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:shopscroll_shared/models/chat_message.dart';
 import 'package:shopscroll_shared/models/conversation.dart';
 import 'package:shopscroll_shared/models/chat_thread_info.dart';
@@ -12,6 +14,8 @@ enum ChatFailure {
   tooLong,
   empty,
   rateLimited,
+  badImage,
+  tooLate,
   failed,
 }
 
@@ -45,6 +49,8 @@ ChatFailure chatFailureFor(String message) {
     'too_long': ChatFailure.tooLong,
     'empty': ChatFailure.empty,
     'rate_limited': ChatFailure.rateLimited,
+    'bad_image': ChatFailure.badImage,
+    'too_late': ChatFailure.tooLate,
   };
   for (final entry in known.entries) {
     if (message.contains(entry.key)) return entry.value;
@@ -89,7 +95,9 @@ abstract class ChatRepository {
     String? storeId,
     String? orderId,
     ChatRole role = ChatRole.buyer,
-    required String body,
+    String? body,
+    String? imagePath,
+    String? productId,
   });
 
   /// As if fetched from `GET /chats`. The caller's threads in [role], newest
@@ -109,6 +117,39 @@ abstract class ChatRepository {
   /// As if sent to `POST /chats/:id/read`. Marks the thread read for the caller
   /// (AC-8). A failure is not worth telling the person about.
   Future<void> markRead(String conversationId);
+
+  /// As if sent to `DELETE /chats/messages/:id`. Clears one of the caller's own
+  /// messages (within 15 minutes, else a [ChatFailure.tooLate]). Returns the
+  /// path of the photo the server cleared, so the app can remove the file, or
+  /// null (spec 0011, AC-11).
+  Future<String?> deleteMessage(String messageId);
+
+  /// As if sent to `PUT /chats/:id/block`. Sets or clears the caller's own
+  /// block flag. While either flag is set nobody can send (AC-12).
+  Future<void> setBlocked(String conversationId, {required bool blocked});
+
+  /// Uploads a JPEG to the private chat images bucket under the sender's own
+  /// folder and returns its storage path (`<sender id>/<file>`), to send with
+  /// [sendMessage] as `imagePath` (AC-9).
+  Future<String> uploadImage({
+    required String senderId,
+    required Uint8List bytes,
+  });
+
+  /// A link to a stored photo, valid for one hour, or null when it cannot be
+  /// read (AC-9).
+  Future<String?> signedImageUrl(String path);
+
+  /// Removes a photo file after its message was deleted. Best effort: a
+  /// failure is not worth telling the person about.
+  Future<void> removeImage(String path);
+
+  /// Emits whenever the other person of the thread types (AC-7). Nothing is
+  /// stored. Only the other side's events arrive, never one's own.
+  Stream<void> watchTyping(String conversationId);
+
+  /// Tells the other person of the thread that the caller is typing.
+  Future<void> sendTyping(String conversationId);
 
   /// Emits once whenever one of the caller's threads changes (a message
   /// arrives, a thread is read), so the inbox and the unread count can reload.

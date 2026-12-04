@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shopscroll_shared/models/chat_message.dart';
@@ -22,11 +23,13 @@ final chatVisitorProvider = Provider<bool>(
 /// Which thread a screen shows, and as whom: an existing one by
 /// [conversationId], a store by [storeId] that may not have one yet (buyer
 /// role), or an order by [orderId] (store role, spec 0020). Exactly one of the
-/// three is set.
+/// three is set. [productId] is the product the person is asking about: it
+/// goes out with the first message they send (spec 0011, AC-10).
 typedef ChatTarget = ({
   String? conversationId,
   String? storeId,
   String? orderId,
+  String? productId,
   ChatRole role,
 });
 
@@ -42,6 +45,8 @@ class ChatThreadState {
     this.pending = const [],
     this.hasMore = false,
     this.loadingMore = false,
+    this.typing = false,
+    this.askingAbout,
   });
 
   final ChatThreadInfo info;
@@ -55,6 +60,13 @@ class ChatThreadState {
   final bool hasMore;
   final bool loadingMore;
 
+  /// The other person is typing right now (AC-7).
+  final bool typing;
+
+  /// The product card in the composer, until the first message goes out
+  /// (AC-10).
+  final String? askingAbout;
+
   List<ChatMessage> get all => [...messages, ...pending];
 
   ChatThreadState copyWith({
@@ -63,6 +75,9 @@ class ChatThreadState {
     List<ChatMessage>? pending,
     bool? hasMore,
     bool? loadingMore,
+    bool? typing,
+    String? askingAbout,
+    bool dropAskingAbout = false,
   }) {
     return ChatThreadState(
       info: info ?? this.info,
@@ -70,6 +85,8 @@ class ChatThreadState {
       pending: pending ?? this.pending,
       hasMore: hasMore ?? this.hasMore,
       loadingMore: loadingMore ?? this.loadingMore,
+      typing: typing ?? this.typing,
+      askingAbout: dropAskingAbout ? null : (askingAbout ?? this.askingAbout),
     );
   }
 }
@@ -93,12 +110,27 @@ class ChatThreadNotifier extends AsyncNotifier<ChatThreadState> {
   final ChatTarget target;
 
   StreamSubscription<ChatMessage>? _live;
+  StreamSubscription<void>? _typingSub;
+  StreamSubscription<void>? _inboxSub;
+  Timer? _typingTimer;
+  DateTime? _typingSentAt;
   // Sends run one after another, so the server stores them in typed order.
   Future<void> _tail = Future.value();
 
+  // A photo waits here, by message id, until it is uploaded and sent, so a
+  // failed send keeps it for a retry. [_uploaded] remembers the storage path
+  // once the file is up, so a retry never uploads it twice (AC-9, AC-19).
+  final Map<String, Uint8List> _photos = {};
+  final Map<String, String> _uploaded = {};
+
   @override
   Future<ChatThreadState> build() async {
-    ref.onDispose(() => _live?.cancel());
+    ref.onDispose(() {
+      _live?.cancel();
+      _typingSub?.cancel();
+      _inboxSub?.cancel();
+      _typingTimer?.cancel();
+    });
     final repository = ref.watch(chatRepositoryProvider);
     final info = await repository.getThreadInfo(
       conversationId: target.conversationId,
@@ -107,7 +139,9 @@ class ChatThreadNotifier extends AsyncNotifier<ChatThreadState> {
       role: target.role,
     );
     final id = info.conversationId;
-    if (id == null) return ChatThreadState(info: info);
+    if (id == null) {
+      return ChatThreadState(info: info, askingAbout: target.productId);
+    }
 
     _watch(id);
     unawaited(repository.markRead(id));
@@ -116,6 +150,7 @@ class ChatThreadNotifier extends AsyncNotifier<ChatThreadState> {
       info: info,
       messages: mergeChatMessages(const [], page),
       hasMore: page.length == chatPageSize,
+      askingAbout: target.productId,
     );
   }
 
@@ -131,11 +166,52 @@ class ChatThreadNotifier extends AsyncNotifier<ChatThreadState> {
   }
 
   void _watch(String conversationId) {
+    final repository = ref.read(chatRepositoryProvider);
     _live?.cancel();
-    _live = ref
-        .read(chatRepositoryProvider)
-        .watchMessages(conversationId)
-        .listen(_onLive);
+    _live = repository.watchMessages(conversationId).listen(_onLive);
+    _typingSub?.cancel();
+    _typingSub = repository.watchTyping(conversationId).listen((_) {
+      final current = state.value;
+      if (current == null) return;
+      state = AsyncData(current.copyWith(typing: true));
+      _typingTimer?.cancel();
+      _typingTimer = Timer(typingHold, _stopTyping);
+    });
+    // A block, an unblock or a read mark on this thread changes its row, so the
+    // flags are read again (AC-12).
+    _inboxSub?.cancel();
+    _inboxSub = repository.watchInbox().listen((_) => _refreshInfo());
+  }
+
+  void _stopTyping() {
+    _typingTimer?.cancel();
+    final current = state.value;
+    if (current != null && current.typing && ref.mounted) {
+      state = AsyncData(current.copyWith(typing: false));
+    }
+  }
+
+  Future<void> _refreshInfo() async {
+    final current = state.value;
+    final id = current?.info.conversationId;
+    if (current == null || id == null) return;
+    try {
+      final info = await ref
+          .read(chatRepositoryProvider)
+          .getThreadInfo(conversationId: id, role: target.role);
+      if (!ref.mounted) return;
+      final latest = state.value;
+      if (latest == null) return;
+      // Only the block flags can change under an open thread.
+      state = AsyncData(
+        latest.copyWith(
+          info: latest.info.copyWith(
+            buyerBlocked: info.buyerBlocked,
+            storeBlocked: info.storeBlocked,
+          ),
+        ),
+      );
+    } catch (_) {}
   }
 
   /// A message from either side: it replaces its own pending copy, and one
@@ -146,11 +222,15 @@ class ChatThreadNotifier extends AsyncNotifier<ChatThreadState> {
     // A message from the other side while the thread is open is read at once
     // (spec 0011, AC-8).
     final id = current.info.conversationId;
-    if (id != null && !isMine(message)) {
+    final fromOther = !isMine(message);
+    if (id != null && fromOther) {
       unawaited(ref.read(chatRepositoryProvider).markRead(id));
+      _typingTimer?.cancel();
     }
     state = AsyncData(
       current.copyWith(
+        // Their answer ends "Typing..." (AC-7).
+        typing: fromOther ? false : current.typing,
         messages: mergeChatMessages(current.messages, [message]),
         pending: [
           for (final p in current.pending)
@@ -163,18 +243,140 @@ class ChatThreadNotifier extends AsyncNotifier<ChatThreadState> {
   /// Adds the bubble at once and sends it. Returns why the send failed, or
   /// null when it worked, so the screen can say "Slow down" (AC-13).
   Future<ChatFailure?> send(String text) {
+    if (!canSendChat(text)) return Future.value();
+    return _enqueue(text: text.trim());
+  }
+
+  /// Sends one photo, with an optional caption (AC-9). The bubble shows the
+  /// photo from the phone at once, and the upload happens in the send, so a
+  /// failure keeps the photo for a retry.
+  Future<ChatFailure?> sendPhoto(Uint8List bytes, {String caption = ''}) {
+    return _enqueue(text: caption.trim(), photo: bytes);
+  }
+
+  /// The photo of a message that is still on the phone, for its bubble.
+  Uint8List? photoOf(String messageId) => _photos[messageId];
+
+  Future<ChatFailure?> _enqueue({required String text, Uint8List? photo}) {
     final current = state.value;
-    if (current == null || !canSendChat(text)) return Future.value();
+    if (current == null) return Future.value();
+    final id = newUuid();
+    // The "Asking about" card goes out with the first message, text or photo
+    // (AC-10), and stays on a failed one so a retry keeps it.
+    final product = current.askingAbout;
+    if (photo != null) _photos[id] = photo;
     final message = ChatMessage(
-      id: newUuid(),
+      id: id,
       conversationId: current.info.conversationId ?? '',
       senderId: _pendingSender,
-      body: text.trim(),
+      body: text.isEmpty ? null : text,
+      imagePath: photo == null ? null : pendingPhotoPath,
+      productId: product,
       createdAt: DateTime.now(),
       status: ChatMessageStatus.sending,
     );
-    state = AsyncData(current.copyWith(pending: [...current.pending, message]));
+    state = AsyncData(
+      current.copyWith(
+        pending: [...current.pending, message],
+        dropAskingAbout: product != null,
+      ),
+    );
     return _deliver(message.id);
+  }
+
+  /// Drops the "Asking about" card without sending it (AC-10).
+  void dropAskingAbout() {
+    final current = state.value;
+    if (current == null || current.askingAbout == null) return;
+    state = AsyncData(current.copyWith(dropAskingAbout: true));
+  }
+
+  /// Tells the other person that the caller is typing, at most every 2
+  /// seconds (AC-7). Nothing is sent before the thread exists.
+  void onTyping() {
+    final id = state.value?.info.conversationId;
+    if (id == null) return;
+    final now = DateTime.now();
+    final last = _typingSentAt;
+    if (last != null && now.difference(last) < const Duration(seconds: 2)) {
+      return;
+    }
+    _typingSentAt = now;
+    unawaited(ref.read(chatRepositoryProvider).sendTyping(id));
+  }
+
+  /// Deletes one of the caller's own messages (AC-11). It shows as deleted at
+  /// once and comes back if the server refuses. The photo file is removed
+  /// afterwards, best effort.
+  Future<ChatFailure?> deleteMessage(String messageId) async {
+    final current = state.value;
+    if (current == null) return null;
+    final at = current.messages.indexWhere((m) => m.id == messageId);
+    if (at < 0) return null;
+    final before = current.messages[at];
+    final cleared = ChatMessage(
+      id: before.id,
+      conversationId: before.conversationId,
+      senderId: before.senderId,
+      createdAt: before.createdAt,
+      deletedAt: DateTime.now(),
+    );
+    void put(ChatMessage m) {
+      final latest = state.value;
+      if (latest == null || !ref.mounted) return;
+      state = AsyncData(
+        latest.copyWith(
+          messages: [
+            for (final x in latest.messages)
+              if (x.id == m.id) m else x,
+          ],
+        ),
+      );
+    }
+
+    put(cleared);
+    final repository = ref.read(chatRepositoryProvider);
+    try {
+      final path = await repository.deleteMessage(messageId);
+      if (path != null) unawaited(repository.removeImage(path));
+      return null;
+    } on ChatException catch (error) {
+      put(before);
+      return error.reason;
+    } catch (_) {
+      put(before);
+      return ChatFailure.failed;
+    }
+  }
+
+  /// Blocks or unblocks the other person (AC-12). The flag changes at once and
+  /// goes back if the server refuses.
+  Future<ChatFailure?> setBlocked(bool blocked) async {
+    final current = state.value;
+    final id = current?.info.conversationId;
+    if (current == null || id == null) return null;
+    ChatThreadInfo withFlag(ChatThreadInfo info, bool value) =>
+        target.role == ChatRole.buyer
+        ? info.copyWith(buyerBlocked: value)
+        : info.copyWith(storeBlocked: value);
+    final was = blockState(current.info, target.role).byMe;
+    void put(bool value) {
+      final latest = state.value;
+      if (latest == null || !ref.mounted) return;
+      state = AsyncData(latest.copyWith(info: withFlag(latest.info, value)));
+    }
+
+    put(blocked);
+    try {
+      await ref.read(chatRepositoryProvider).setBlocked(id, blocked: blocked);
+      return null;
+    } on ChatException catch (error) {
+      put(was);
+      return error.reason;
+    } catch (_) {
+      put(was);
+      return ChatFailure.failed;
+    }
   }
 
   /// Tries a failed message again with the same id (AC-5, AC-19).
@@ -187,6 +389,11 @@ class ChatThreadNotifier extends AsyncNotifier<ChatThreadState> {
   void remove(String messageId) {
     final current = state.value;
     if (current == null) return;
+    _photos.remove(messageId);
+    final uploaded = _uploaded.remove(messageId);
+    if (uploaded != null) {
+      unawaited(ref.read(chatRepositoryProvider).removeImage(uploaded));
+    }
     state = AsyncData(
       current.copyWith(
         pending: [
@@ -242,14 +449,30 @@ class ChatThreadNotifier extends AsyncNotifier<ChatThreadState> {
     final repository = ref.read(chatRepositoryProvider);
     final id = state.value?.info.conversationId;
     try {
+      // The photo goes up first, once, and its path is kept for a retry.
+      final photo = _photos[messageId];
+      if (photo != null && !_uploaded.containsKey(messageId)) {
+        final sender =
+            ref.read(signedInUserIdProvider) ??
+            state.value?.info.selfId ??
+            '';
+        _uploaded[messageId] = await repository.uploadImage(
+          senderId: sender,
+          bytes: photo,
+        );
+      }
       final stored = await repository.sendMessage(
         messageId: messageId,
         conversationId: id,
         storeId: id == null ? target.storeId : null,
         orderId: id == null ? target.orderId : null,
         role: target.role,
-        body: message.body ?? '',
+        body: message.body,
+        imagePath: _uploaded[messageId],
+        productId: message.productId,
       );
+      _photos.remove(messageId);
+      _uploaded.remove(messageId);
       if (!ref.mounted) return null;
       final current = state.value;
       if (current == null) return null;
@@ -454,3 +677,11 @@ FutureProvider<int> _unreadProvider(ChatRole role) =>
         return 0;
       }
     }, retry: (retryCount, error) => null);
+
+/// A one hour link to a stored chat photo, as if fetched from
+/// `GET /chats/images/:path` (spec 0011, AC-9). Null when the file cannot be
+/// read, and the bubble then shows a grey square.
+final chatImageUrlProvider = FutureProvider.autoDispose.family<String?, String>(
+  (ref, path) => ref.watch(chatRepositoryProvider).signedImageUrl(path),
+  retry: (retryCount, error) => null,
+);

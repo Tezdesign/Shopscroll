@@ -86,9 +86,11 @@ declare
   m3 constant uuid := '00000000-0000-0000-0000-0000000000d3';
   m4 constant uuid := '00000000-0000-0000-0000-0000000000d4';
   m5 constant uuid := '00000000-0000-0000-0000-0000000000d5';
+  m6 constant uuid := '00000000-0000-0000-0000-0000000000d6';
   o1 constant uuid := '00000000-0000-0000-0000-0000000000c1';
   o2 constant uuid := '00000000-0000-0000-0000-0000000000c2';
   v_conv uuid;
+  v_prior integer;
   v_at timestamptz;
   v_row record;
   v_text text;
@@ -279,9 +281,9 @@ begin
   perform pg_temp.expect('AC-14 a former seller cannot start a thread',
     pg_temp.try(format(
       $q$select public.send_message(%L, 'store', p_order_id => %L, p_body => 'x')$q$,
-      m5, '00000000-0000-0000-0000-0000000000c3')), 'err:P0001:not_allowed');
+      m6, '00000000-0000-0000-0000-0000000000c3')), 'err:P0001:not_allowed');
   perform pg_temp.expect('AC-14 a former seller can still reply in an existing thread',
-    pg_temp.try(pg_temp.thread_send(m5, 'store', '00000000-0000-0000-0000-0000000000e1', 'still here')),
+    pg_temp.try(pg_temp.thread_send(m6, 'store', '00000000-0000-0000-0000-0000000000e1', 'still here')),
     'ok:1');
   reset role;
 
@@ -297,18 +299,22 @@ begin
   update public.conversations set store_blocked = false where id = v_conv;
 
   -- ------------------------------------------------------- AC-13 rate limit, 30 per minute
+  -- 30 messages a minute are allowed and the 31st is refused, counting any
+  -- message chk_b2 already sent in the last minute.
+  select count(*) into i from public.messages
+  where sender_id = 'chk_b2' and created_at > clock_timestamp() - interval '1 minute';
+  v_prior := i;
   perform pg_temp.act_as('chk_b2');
   for i in 1..40 loop
     v_text := pg_temp.try(pg_temp.buyer_send(gen_random_uuid(), 'chk_s1', 'spam ' || i));
-    if i <= 29 and v_text <> 'ok:1' then
+    if i <= 30 - v_prior and v_text <> 'ok:1' then
       raise exception 'FAIL AC-13: message % should pass, got %', i, v_text;
     end if;
-    if i > 29 and v_text <> 'err:P0001:rate_limited' then
+    if i > 30 - v_prior and v_text <> 'err:P0001:rate_limited' then
       raise exception 'FAIL AC-13: message % should be rate_limited, got %', i, v_text;
     end if;
   end loop;
   reset role;
-  -- chk_b2 already sent 2 messages above (one by the store), so 29 + the earlier b2 sends
   if (select count(*) from public.messages
       where sender_id = 'chk_b2' and created_at > clock_timestamp() - interval '1 minute') > 30 then
     raise exception 'FAIL AC-13: more than 30 messages in a minute were stored';
