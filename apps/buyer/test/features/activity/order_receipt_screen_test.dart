@@ -11,6 +11,8 @@ import 'package:marketplace_app/data/repositories/mock/mock_order_repository.dar
 import 'package:marketplace_app/data/repositories/repository_providers.dart';
 import 'package:marketplace_app/features/activity/order_receipt_screen.dart';
 
+import '../../support/instant_report_repository.dart';
+
 /// Serves one order (or fails, or finds nothing) for any id.
 class _Orders extends MockOrderRepository {
   _Orders({this.order, this.fail = false});
@@ -77,7 +79,10 @@ void main() {
     );
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [orderRepositoryProvider.overrideWithValue(orders)],
+        overrides: [
+          orderRepositoryProvider.overrideWithValue(orders),
+          reportRepositoryProvider.overrideWithValue(InstantReportRepository()),
+        ],
         child: MaterialApp.router(theme: AppTheme.light, routerConfig: router),
       ),
     );

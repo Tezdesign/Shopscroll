@@ -18,6 +18,8 @@ import 'core/router/app_router.dart';
 import 'data/repositories/repository_providers.dart';
 import 'data/repositories/supabase/supabase_cart_repository.dart';
 import 'data/repositories/supabase/supabase_chat_repository.dart';
+import 'data/repositories/supabase/supabase_report_repository.dart';
+import 'data/repositories/supabase/supabase_store_notification_repository.dart';
 import 'data/repositories/supabase/supabase_order_repository.dart';
 import 'data/repositories/supabase/supabase_product_repository.dart';
 import 'data/repositories/supabase/supabase_reel_repository.dart';
@@ -102,6 +104,12 @@ void main() async {
           ),
           chatRepositoryProvider.overrideWithValue(
             SupabaseChatRepository(anonymousClient),
+          ),
+          reportRepositoryProvider.overrideWithValue(
+            SupabaseReportRepository(anonymousClient),
+          ),
+          storeNotificationRepositoryProvider.overrideWithValue(
+            SupabaseStoreNotificationRepository(anonymousClient),
           ),
         ],
         child: const MarketplaceApp(),
@@ -196,6 +204,15 @@ void main() async {
         ),
         chatRepositoryProvider.overrideWith(
           (ref) => SupabaseChatRepository(ref.watch(activeSupabaseClientProvider)),
+        ),
+        reportRepositoryProvider.overrideWith(
+          (ref) =>
+              SupabaseReportRepository(ref.watch(activeSupabaseClientProvider)),
+        ),
+        storeNotificationRepositoryProvider.overrideWith(
+          (ref) => SupabaseStoreNotificationRepository(
+            ref.watch(activeSupabaseClientProvider),
+          ),
         ),
       ],
       child: MarketplaceApp(

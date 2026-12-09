@@ -426,7 +426,10 @@ class _LiveView extends StatelessWidget {
     return Scaffold(
       backgroundColor: AppColors.white100,
       body: SafeArea(
+        // stretch: a Scaffold body gets loose width, so without it this column
+        // shrank to the fixed 274 wide buttons and sat at the left edge.
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(
               child: SingleChildScrollView(

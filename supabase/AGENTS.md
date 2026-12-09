@@ -114,3 +114,7 @@ The real backend (managed Postgres + Auth via Supabase), replacing the mock data
 Governing specs: `docs/specs/buyer/0003-supabase-backend/index.md`, `docs/specs/buyer/0004-clerk-authentication/index.md`, `docs/specs/_root/0012-one-backend-seller-role/index.md`, `docs/specs/_root/0013-seller-application-request/index.md`, `docs/specs/_root/0014-shared-login-seller-area/index.md`, `docs/specs/_root/0017-applicant-decision-email/index.md`, `docs/specs/_root/0018-seller-activity-screens/index.md`, `docs/specs/buyer/0011-chat/index.md`.
 
 _Drafted by /sync from the introducing change, worth a quick human pass._
+
+## Buyer reports (spec 0021)
+
+Migration `0023_buyer_reports.sql`: one unsolved report per (order, store, reporter), `store_notifications` table (closed to clients), `submit_report` / `my_reports_list` / `my_report_detail`, seller `store_notifications_*` functions, storage policies for `report-attachments`. Checks: `checks/buyer_reports.sql` (rolls back). Applied on the real project (`shopscroll`), and `checks/buyer_reports.sql` passes there.

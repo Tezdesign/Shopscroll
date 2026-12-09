@@ -20,7 +20,7 @@ Work that spans the buyer app, the seller app and the shared package. Buyer feat
 | 26 | Applicant in app decision notice | Unplanned | planned |
 | 27 | Seller Activity screens | Unplanned | in-progress |
 | 28 | Seller order status changes | Unplanned | planned |
-| 29 | Buyer problem reports | Unplanned | planned |
+| 29 | Buyer problem reports | Unplanned | in-progress |
 | 30 | Seller shell | Unplanned | in-progress |
 
 ## Features
@@ -249,18 +249,23 @@ Orders card follow (see the spec once it exists).
 
 From spec [0018](../../specs/_root/0018-seller-activity-screens/index.md)
 
-### 29. Buyer problem reports · planned · needs a decision
+### 29. Buyer problem reports · in-progress
 
 The buyer side of reports: a "Report a problem" screen with photos, the "My reports" screen drawn in the Profile frame, and
 the function that creates a report and its items.
 **Done when:** a buyer reports a problem on an order, the seller sees it in the Reports tab, and the buyer sees its status
 (see the spec once it exists).
-- [ ] Design it (spec): `/architect buyer problem reports`
+- [x] Design it (spec): `/architect buyer problem reports`
 - [ ] Build it: `/develop buyer problem reports`
+  - [ ] Migration `0023`, the three buyer functions, the notices table, storage policies and the SQL checks (AC-7, AC-10 to AC-13)
+  - [ ] Models, repository (mock and Supabase) and providers (AC-8, AC-9, AC-14)
+  - [ ] Report a problem form: text first, then photos with retry, opened from the receipt icon (AC-1 to AC-7)
+  - [ ] My reports list and details, the Profile row, the receipt icon rules (AC-1, AC-8, AC-9)
+  - [ ] Seller notices on the Notifications screen, tests and `AGENTS.md` notes (AC-11, AC-15)
 - [ ] Verify it: `/check verify buyer problem reports`
 - [ ] Test it: `/test buyer problem reports`
 
-From spec [0018](../../specs/_root/0018-seller-activity-screens/index.md)
+Spec [0021](../../specs/_root/0021-buyer-problem-reports/index.md) · from spec [0018](../../specs/_root/0018-seller-activity-screens/index.md)
 
 ### 30. Seller shell · in-progress
 

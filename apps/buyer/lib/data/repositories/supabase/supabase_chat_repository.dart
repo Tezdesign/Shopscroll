@@ -212,7 +212,9 @@ class SupabaseChatRepository implements ChatRepository {
     controller = StreamController<void>(
       onListen: () {
         channel = _client
-            .channel('chat-inbox')
+            // One channel per listener: several screens listen at once, and a
+            // shared topic made cancelling one drop the others (stale inbox).
+            .channel('chat-inbox-${newUuid()}')
             .onPostgresChanges(
               event: PostgresChangeEvent.all,
               schema: 'public',

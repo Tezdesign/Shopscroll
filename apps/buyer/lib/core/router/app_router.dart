@@ -24,6 +24,9 @@ import '../../features/onboarding/sign_in_verification.dart';
 import '../../features/onboarding/sign_up_verification.dart';
 import '../../features/onboarding/welcome_screen.dart';
 import '../../features/profile/edit_profile_screen.dart';
+import '../../features/reports/my_reports_screen.dart';
+import '../../features/reports/report_detail_screen.dart';
+import '../../features/reports/report_form_screen.dart';
 import '../../features/profile/profile_anonymous_view.dart';
 import '../../features/profile/profile_screen.dart';
 import '../../features/seller_activity/seller_activity_screen.dart';
@@ -307,6 +310,22 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/profile/edit',
         builder: (context, state) => const EditProfileScreen(),
+      ),
+      // Buyer problem reports (spec 0021): My reports and its details, and the
+      // form the order receipt icon opens. Outside the tabs, like /profile/edit.
+      GoRoute(
+        path: '/profile/reports',
+        builder: (context, state) => const MyReportsScreen(),
+      ),
+      GoRoute(
+        path: '/profile/reports/:id',
+        builder: (context, state) =>
+            ReportDetailScreen(reportId: state.pathParameters['id']!),
+      ),
+      GoRoute(
+        path: '/reports/new/:orderId',
+        builder: (context, state) =>
+            ReportFormScreen(orderId: state.pathParameters['orderId']!),
       ),
       // Settings, Seller application (spec 0013). Signed in only: an anonymous
       // visitor gets the same sign in prompt as the Profile tab.

@@ -4,14 +4,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:shopscroll_shared/theme/app_theme.dart';
+import '../../data/models/buyer_report.dart';
 import '../../data/models/cart_item.dart';
 import '../../data/models/order.dart';
 import '../../data/providers/order_providers.dart';
+import '../../data/providers/report_providers.dart';
 import 'package:shopscroll_shared/widgets/app_icon.dart';
 import '../../shared/widgets/order_status_badge.dart';
 import 'package:shopscroll_shared/widgets/summary_row.dart';
 import '../checkout/checkout_logic.dart';
 import 'activity_logic.dart';
+import '../reports/order_reports_sheet.dart';
+import '../reports/report_logic.dart';
 import 'list_states.dart';
 
 /// Reproduces the Figma "order receipt-user" screen (node 3001:9058): opened
@@ -20,10 +24,10 @@ import 'list_states.dart';
 /// status, every line item, the price breakdown, and the payment, shipping,
 /// delivery and contact details the order was placed with.
 ///
-/// Deviations from the frame: the top right warning glyph and the bottom
-/// "Download order receipt" button are drawn as in the design but do
-/// nothing — a PDF export needs its own spec, same reasoning as
-/// `address_sheet.dart`'s "Add current location". No device status bar or
+/// Deviations from the frame: the bottom "Download order receipt" button is
+/// drawn as in the design but does nothing — a PDF export needs its own spec,
+/// same reasoning as `address_sheet.dart`'s "Add current location". The top
+/// right warning glyph is live since spec 0021: it starts a problem report. No device status bar or
 /// bottom tab bar, both belong to the shell around this route.
 class OrderReceiptScreen extends ConsumerWidget {
   const OrderReceiptScreen({super.key, required this.orderId});
@@ -39,7 +43,7 @@ class OrderReceiptScreen extends ConsumerWidget {
       body: SafeArea(
         child: Column(
           children: [
-            const _Header(),
+            _Header(orderId: orderId),
             Expanded(
               child: order.when(
                 loading: () => const ListLoading(),
@@ -60,13 +64,44 @@ class OrderReceiptScreen extends ConsumerWidget {
   }
 }
 
-/// Figma node 3001:9069: a back chevron, the centred title, and a decorative
-/// warning glyph (see the screen's deviation note above).
-class _Header extends StatelessWidget {
-  const _Header();
+/// Figma node 3001:9069: a back chevron, the centred title, and the warning
+/// glyph. The glyph is the entry to buyer problem reports (spec 0021, AC-1): it
+/// opens the Report a problem form, or the open report, or this order's list,
+/// and stays disabled while the data loads or when no line has a store.
+class _Header extends ConsumerWidget {
+  const _Header({required this.orderId});
+
+  final String orderId;
+
+  Future<void> _onReport(
+    BuildContext context,
+    List<ReportStore> stores,
+    List<BuyerReport> reports,
+  ) async {
+    switch (receiptReportAction(stores: stores, reports: reports)) {
+      case ReceiptReportAction.disabled:
+        return;
+      case ReceiptReportAction.openForm:
+        await context.push<bool>('/reports/new/$orderId');
+      case ReceiptReportAction.openDetails:
+        final open = reports.firstWhere((report) => report.isUnsolved);
+        await context.push('/profile/reports/${open.id}');
+      case ReceiptReportAction.openList:
+        await showOrderReportsSheet(
+          context,
+          orderId: orderId,
+          reports: reports,
+          canReportAgain: canReportAgain(stores, reports),
+        );
+    }
+  }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final order = ref.watch(orderByIdProvider(orderId)).value;
+    final reports = ref.watch(orderReportsProvider(orderId)).value;
+    final stores = order == null ? const <ReportStore>[] : reportStoresOf(order);
+    final enabled = order != null && reports != null && stores.isNotEmpty;
     return SizedBox(
       height: 56,
       child: Stack(
@@ -107,16 +142,27 @@ class _Header extends StatelessWidget {
           ),
           Align(
             alignment: Alignment.centerRight,
-            child: Padding(
-              padding: const EdgeInsets.only(right: AppSpacing.base),
-              child: Semantics(
-                button: true,
-                enabled: false,
-                label: 'Report an issue',
-                excludeSemantics: true,
-                child: const AppIcon(
-                  AppIconGlyph.report,
-                  color: AppColors.neutral1100,
+            child: Semantics(
+              button: true,
+              enabled: enabled,
+              label: 'Report an issue',
+              excludeSemantics: true,
+              onTap: enabled ? () => _onReport(context, stores, reports) : null,
+              child: GestureDetector(
+                onTap: enabled ? () => _onReport(context, stores, reports) : null,
+                behavior: HitTestBehavior.opaque,
+                child: SizedBox(
+                  width: 56,
+                  height: 56,
+                  child: Center(
+                    child: Opacity(
+                      opacity: enabled ? 1 : 0.4,
+                      child: const AppIcon(
+                        AppIconGlyph.report,
+                        color: AppColors.neutral1100,
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),

@@ -19,7 +19,7 @@ class SupabaseOrderRepository implements OrderRepository {
   // design: see spec 0003's data model), not a full Product row, and its
   // product_id goes null once the source product is deleted. CartItem
   // still requires a full Product, so the fields order_items never
-  // snapshotted (description, category, storeId) are filled with an empty
+  // snapshotted (description, category) are filled with an empty
   // placeholder here; nothing in the order history UI reads them today.
   CartItem _orderItemToCartItem(
     Map<String, dynamic> row,
@@ -34,7 +34,9 @@ class SupabaseOrderRepository implements OrderRepository {
         description: '',
         price: (row['unit_price'] as num).toDouble(),
         category: '',
-        storeId: '',
+        // order_items.store_id (migration 0014), empty for a line whose
+        // product is gone: spec 0021 uses it to report a problem to a store.
+        storeId: row['store_id'] as String? ?? '',
         storeName: row['store_name'] as String? ?? '',
         imageUrl: row['image_url'] as String?,
         createdAt: orderCreatedAt,

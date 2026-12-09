@@ -7,6 +7,7 @@ import 'mock/mock_chat_repository.dart';
 import 'mock/mock_order_repository.dart';
 import 'mock/mock_product_repository.dart';
 import 'mock/mock_reel_repository.dart';
+import 'mock/mock_report_repository.dart';
 import 'mock/mock_saved_product_repository.dart';
 import 'mock/mock_seller_application_repository.dart';
 import 'mock/mock_seller_product_repository.dart';
@@ -17,6 +18,7 @@ import 'mock/mock_user_profile_repository.dart';
 import 'order_repository.dart';
 import 'product_repository.dart';
 import 'reel_repository.dart';
+import 'report_repository.dart';
 import 'saved_product_repository.dart';
 import 'seller_application_repository.dart';
 import 'seller_product_repository.dart';
@@ -57,6 +59,13 @@ final savedProductRepositoryProvider = Provider<SavedProductRepository>(
 /// in memory mock and `main.dart` swaps in Supabase.
 final chatRepositoryProvider = Provider<ChatRepository>(
   (ref) => MockChatRepository(),
+);
+
+/// The buyer's problem reports (spec 0021). Like the others it defaults to the
+/// in memory mock, which reads its orders from [orderRepositoryProvider], and
+/// `main.dart` swaps in Supabase.
+final reportRepositoryProvider = Provider<ReportRepository>(
+  (ref) => MockReportRepository(ref.watch(orderRepositoryProvider)),
 );
 
 final sellerApplicationRepositoryProvider =

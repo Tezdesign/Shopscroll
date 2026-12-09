@@ -219,11 +219,7 @@ class _ProfileContent extends ConsumerWidget {
             if (area != AppArea.store)
               SettingsRow(
                 label: 'My reports',
-                onTap: () => _openComingSoon(
-                  context,
-                  'My reports',
-                  Icons.warning_amber_rounded,
-                ),
+                onTap: () => context.push('/profile/reports'),
               ),
             SettingsRow(
               label: 'Privacy policy',

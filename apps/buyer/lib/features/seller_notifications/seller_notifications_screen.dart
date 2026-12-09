@@ -300,7 +300,11 @@ class _NotificationRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final unread = !notification.isRead;
-    return Stack(
+    // A report notice opens its report (spec 0021, AC-11).
+    final reportId = notification.type == StoreNotificationType.newReport
+        ? notification.resourceId
+        : null;
+    final row = Stack(
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(
@@ -365,6 +369,15 @@ class _NotificationRow extends StatelessWidget {
             ),
           ),
       ],
+    );
+    if (reportId == null) return row;
+    return Semantics(
+      button: true,
+      label: notification.title,
+      child: InkWell(
+        onTap: () => context.push('/store/activity/reports/$reportId'),
+        child: row,
+      ),
     );
   }
 }
